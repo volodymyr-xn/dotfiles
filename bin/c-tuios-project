@@ -1,0 +1,292 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# Start a tmuxinator project as a tuios session, from the same
+# ~/.config/tmuxinator/<name>.yml that `tmuxinator start` reads, so tmux and
+# tuios share one project definition. A tmux window becomes a tuios
+# workspace and a tmux pane a tuios window. When the session already exists,
+# it only attaches, as tmuxinator does.
+#
+# tuios lays panes out only for an attached client, so a detached child waits
+# for the attach below and builds the workspaces then. Its log goes to
+# $TMPDIR/c-tuios-project-<name>.log, and a failure shows in the dock.
+#
+# Usage: c-tuios-project <name>
+
+require "json"
+require "open3"
+require "shellwords"
+require "tmpdir"
+require "yaml"
+
+PROJECTS_DIR = File.expand_path(ENV.fetch("TMUXINATOR_CONFIG", "~/.config/tmuxinator"))
+MAX_WORKSPACES = 9
+SUPPORTED_KEYS = %w[name root windows startup_window startup_pane].freeze
+CLIENT_WAIT_SECONDS = 30
+CLIENT_POLL_SECONDS = 0.1
+ARRANGE_ATTEMPTS = 20
+
+# How each tmux layout is rebuilt from splits: the side the second pane goes
+# to, the side every later pane goes to, and the even layout tuios applies
+# once all panes exist. Main layouts keep the split ratios as they come.
+LAYOUT_SPLITS = {
+  "even-horizontal" => { second: "right", rest: "right", arrange: "even-horizontal" },
+  "even-vertical" => { second: "down", rest: "down", arrange: "even-vertical" },
+  "main-vertical" => { second: "right", rest: "down", arrange: nil },
+  "main-horizontal" => { second: "down", rest: "right", arrange: nil },
+  "tiled" => { second: "right", rest: "down", arrange: "tiled" }
+}.freeze
+
+Pane = Struct.new(:name, :commands)
+Window = Struct.new(:name, :root, :layout, :panes)
+
+class TuiosError < StandardError; end
+
+# One tmuxinator project file, read into windows and panes.
+class Project
+  attr_reader :name, :root, :windows, :startup_window, :startup_pane
+
+  # Reads <name>.yml from the tmuxinator directory.
+  def self.load(project_name)
+    path = File.join(PROJECTS_DIR, "#{project_name}.yml")
+    abort "c-tuios-project: no tmuxinator project at #{path}" unless File.exist?(path)
+
+    new(YAML.safe_load_file(path))
+  end
+
+  def initialize(definition)
+    warn_unsupported_keys(definition)
+
+    @name = definition.fetch("name").to_s
+    @root = File.expand_path(definition.fetch("root", "~").to_s)
+    @windows = definition.fetch("windows").map { |entry| parse_window(entry) }
+    @startup_window = definition["startup_window"]
+    @startup_pane = definition["startup_pane"]
+
+    abort "c-tuios-project: #{@windows.size} windows, tuios has #{MAX_WORKSPACES} workspaces" if @windows.size > MAX_WORKSPACES
+  end
+
+  private
+
+  # tuios cannot run tmuxinator's hooks or tmux options, so name the skipped
+  # keys instead of dropping them silently.
+  def warn_unsupported_keys(definition)
+    skipped_keys = definition.keys - SUPPORTED_KEYS
+    return if skipped_keys.empty?
+
+    warn "c-tuios-project: ignoring #{skipped_keys.join(', ')}"
+  end
+
+  # A window entry is { name => commands } or { name => options }. Only its
+  # first pair counts, as in tmuxinator.
+  def parse_window(entry)
+    window_name, content = entry.first
+    options = content.is_a?(Hash) ? content : {}
+    window_root = options["root"] && File.expand_path(options["root"].to_s, @root)
+
+    panes =
+      if options.key?("panes")
+        options["panes"].map { |pane_entry| parse_pane(pane_entry) }
+      else
+        [Pane.new(nil, content.is_a?(Hash) ? [] : Array(content))]
+      end
+
+    Window.new(window_name.to_s, window_root, options["layout"], panes)
+  end
+
+  # A pane entry is a command, a list of commands, or { pane_name => those }.
+  def parse_pane(entry)
+    return Pane.new(entry.keys.first.to_s, Array(entry.values.first)) if entry.is_a?(Hash)
+
+    Pane.new(nil, Array(entry))
+  end
+end
+
+# Thin wrapper over the tuios CLI. TUIOS_SERVER in the environment picks a
+# daemon other than the default one.
+module Tuios
+  # Runs a tuios subcommand and returns its stdout.
+  def self.run(*arguments)
+    stdout, stderr, status = Open3.capture3("tuios", *arguments.map(&:to_s))
+    raise TuiosError, "tuios #{arguments.join(' ')}: #{stderr.strip}" unless status.success?
+
+    stdout
+  end
+
+  # Runs a tuios subcommand with --json and parses its reply.
+  def self.json(*arguments)
+    JSON.parse(run(*arguments, "--json"))
+  end
+
+  # `tuios ls` fails while no daemon runs, which also means no session.
+  def self.session_exists?(session_name)
+    stdout, _stderr, status = Open3.capture3("tuios", "ls", "--json")
+    return false unless status.success?
+
+    JSON.parse(stdout).any? { |session| session["name"] == session_name }
+  end
+
+  def self.client_attached?(session_name)
+    json("session-info", "-s", session_name)["tui_attached"] == true
+  end
+end
+
+# Builds the tuios session of a project: one workspace per window, its panes
+# split to match the tmux layout, each pane typing its commands.
+class SessionBuilder
+  def initialize(project)
+    @project = project
+    @session = project.name
+    @pane_ids_by_workspace = {}
+  end
+
+  def build
+    @project.windows.each.with_index(1) { |window, workspace| build_workspace(window, workspace) }
+
+    focus_startup_pane
+  end
+
+  private
+
+  # tuios arranges only the workspace a client shows, so each one is shown
+  # while it is built.
+  def build_workspace(window, workspace)
+    pane_ids = [open_first_pane(window, workspace)]
+    splits = LAYOUT_SPLITS.fetch(window.layout.to_s, LAYOUT_SPLITS["tiled"])
+
+    Tuios.run("select-workspace", workspace, "-s", @session)
+
+    window.panes.drop(1).each do |pane|
+      side = pane_ids.size == 1 ? splits[:second] : splits[:rest]
+      pane_ids << split_pane(pane_ids.last, side, pane.name)
+    end
+
+    # A lone pane from new-window floats at a default size until arranged.
+    arrangement = window.panes.size == 1 ? "tiled" : splits[:arrange]
+    arrange_panes(arrangement, workspace) if arrangement
+    Tuios.run("set-workspace-name", workspace, window.name, "-s", @session)
+
+    window.panes.zip(pane_ids).each { |pane, pane_id| type_commands(pane_id, pane.commands) }
+    @pane_ids_by_workspace[workspace] = pane_ids
+  end
+
+  # Workspace 1 already holds the pane `tuios new` opened; every later
+  # workspace gets a fresh one in the window's root.
+  def open_first_pane(window, workspace)
+    return reuse_session_pane(window) if workspace == 1
+
+    arguments = ["new-window", window.panes.first.name].compact
+    arguments += ["-s", @session, "--workspace", workspace, "--cwd", window.root || @project.root]
+
+    Tuios.run(*arguments, "--no-focus", "--print-id").strip
+  end
+
+  def reuse_session_pane(window)
+    pane_id = Tuios.json("list-windows", "-s", @session).fetch("windows").first.fetch("window_id")
+    first_pane_name = window.panes.first.name
+
+    Tuios.run("set-window", "-s", @session, "-w", pane_id, "--name", first_pane_name) if first_pane_name
+    Tuios.run("send-text", "-s", @session, "-w", pane_id, "cd #{window.root.shellescape}\r") if window.root
+
+    pane_id
+  end
+
+  def split_pane(pane_id, side, pane_name)
+    arguments = ["split-window", side, "-s", @session, "-w", pane_id]
+    arguments += ["--name", pane_name] if pane_name
+
+    Tuios.json(*arguments).fetch("window_id")
+  end
+
+  # ArrangePanes fails until the client has taken the workspace switch.
+  def arrange_panes(arrangement, workspace)
+    attempts = 0
+
+    begin
+      Tuios.run("run-command", "-s", @session, "ArrangePanes", arrangement, workspace)
+    rescue TuiosError
+      attempts += 1
+      raise if attempts >= ARRANGE_ATTEMPTS
+
+      sleep CLIENT_POLL_SECONDS
+      retry
+    end
+  end
+
+  # Types each command at the pane's shell prompt and presses Enter, as
+  # tmuxinator's send-keys does, so the shell outlives a stopped server.
+  def type_commands(pane_id, commands)
+    commands.each { |command| Tuios.run("send-text", "-s", @session, "-w", pane_id, "#{command}\r") }
+  end
+
+  # startup_pane is 1-based: tmux.conf sets pane-base-index 1.
+  def focus_startup_pane
+    workspace = startup_workspace
+    pane_ids = @pane_ids_by_workspace.fetch(workspace)
+    pane_index = @project.startup_pane ? @project.startup_pane.to_i - 1 : 0
+
+    Tuios.run("select-workspace", workspace, "-s", @session)
+    Tuios.run("focus-window", pane_ids[pane_index] || pane_ids.first, "-s", @session)
+  end
+
+  # startup_window is a window name or a 1-based window index.
+  def startup_workspace
+    startup_window = @project.startup_window
+    return 1 unless startup_window
+
+    window_position = @project.windows.index { |window| window.name == startup_window.to_s }
+
+    window_position ? window_position + 1 : startup_window.to_i.clamp(1, @project.windows.size)
+  end
+end
+
+# Forks the builder off the terminal, so the parent can exec the attach that
+# the builder waits for.
+def spawn_builder(project)
+  log_path = File.join(Dir.tmpdir, "c-tuios-project-#{project.name}.log")
+
+  fork do
+    Process.setsid
+    $stdin.reopen(File::NULL)
+    $stdout.reopen(log_path, "w")
+    $stderr.reopen($stdout)
+
+    build_after_attach(project)
+  end
+end
+
+def build_after_attach(project)
+  deadline = Time.now + CLIENT_WAIT_SECONDS
+  sleep CLIENT_POLL_SECONDS until Tuios.client_attached?(project.name) || Time.now > deadline
+  raise TuiosError, "no client attached within #{CLIENT_WAIT_SECONDS}s" unless Tuios.client_attached?(project.name)
+
+  SessionBuilder.new(project).build
+rescue TuiosError => error
+  warn "c-tuios-project: #{error.message}"
+  Open3.capture3("tuios", "run-command", "-s", project.name, "ShowNotification", "c-tuios-project: #{error.message}", "error")
+  exit 1
+end
+
+# Inside tuios the current client moves to the session; outside, this
+# terminal attaches to it.
+def attach(session_name)
+  return Tuios.run("switch-session", session_name) if ENV["TUIOS_SESSION"]
+
+  exec("tuios", "attach", session_name)
+end
+
+project_name = ARGV.first
+abort "usage: c-tuios-project <name>" unless project_name
+
+project = Project.load(project_name)
+
+begin
+  unless Tuios.session_exists?(project.name)
+    Tuios.run("new", project.name, "--detach", "--cwd", project.root)
+    spawn_builder(project)
+  end
+
+  attach(project.name)
+rescue TuiosError => error
+  abort "c-tuios-project: #{error.message}"
+end

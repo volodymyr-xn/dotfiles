@@ -129,6 +129,17 @@ symlink_to "$DOTFILES_DIR/docker/config.json" "$HOME/.config/docker/config.json"
 mkdir -p "$HOME/.config/herdr"
 symlink_to "$DOTFILES_DIR/herdr/config.toml" "$HOME/.config/herdr/config.toml"
 
+# tuios reads ~/Library/Application Support/tuios on macOS unless
+# XDG_CONFIG_HOME is set. Only config.toml is linked, as for herdr.
+if [[ "$OSTYPE" == "darwin"* && -z "${XDG_CONFIG_HOME:-}" ]]; then
+  tuios_config_dir="$HOME/Library/Application Support/tuios"
+else
+  tuios_config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/tuios"
+fi
+
+mkdir -p "$tuios_config_dir"
+symlink_to "$DOTFILES_DIR/tuios/config.toml" "$tuios_config_dir/config.toml"
+
 ln -nsf "../nvim/snippets" "$DOTFILES_DIR/vim/snippets"
 ln -nsf "$DOTFILES_DIR/config/rubocop/config.yml" "$DOTFILES_DIR/.rubocop.yml"
 

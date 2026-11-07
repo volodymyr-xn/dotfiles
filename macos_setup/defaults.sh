@@ -12,6 +12,14 @@ section "Finder"
 note "Show hidden files in Finder by default"
 defaults write com.apple.finder AppleShowAllFiles -bool true
 
+section "Screenshots"
+
+note "Disable floating thumbnail (file is saved immediately, no preview delay)"
+defaults write com.apple.screencapture show-thumbnail -bool false
+
+note "No capture timer (Cmd+Shift+5 Options → Timer: None)"
+defaults write com.apple.screencapture captureDelay -int 0
+
 section "iTerm2 — power & rendering"
 
 note "Disable Metal renderer when on battery (GPU returns to idle between frames)"

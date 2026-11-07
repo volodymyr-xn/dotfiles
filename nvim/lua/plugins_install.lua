@@ -101,7 +101,21 @@ require("lazy").setup({
   -- overrides the `<C-\>` default (load order: plugins_install runs at
   -- init.lua:18, keymappings.files at init.lua:34). Lazy-loading breaks
   -- this because the plugin's defaults arrive *after* the override.
-  "christoomey/vim-tmux-navigator",
+  -- Inside tuios its mappings stay off: tuios-nvim-navigator below owns
+  -- `<C-h/j/k/l>` there.
+  {
+    "christoomey/vim-tmux-navigator",
+    init = function() vim.g.tmux_navigator_no_mappings = vim.env.TUIOS_SESSION and 1 or nil end,
+  },
+
+  -- tuios counterpart of vim-tmux-navigator: `<C-h/j/k/l>` walk nvim splits,
+  -- then hand focus to the tuios pane past the edge. Loaded only in a tuios
+  -- pane, whose config.toml sets `appearance.nvim_navigation = true`.
+  {
+    "Tim4c/tuios-nvim-navigator",
+    cond = vim.env.TUIOS_SESSION ~= nil,
+    config = function() require("plugin_settings.tuios_nvim_navigator") end,
+  },
 
   -- Open in split select for NeoTree
   {

@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Scroll the focused tuios pane half a page, or hand the key to vim or to
+# Claude Code instead.
+#
+# tuios port of tmux.conf's C-[ / C-] bindings. tuios has no conditional
+# bindings, so the branch on the pane's foreground program lives here.
+#
+#   up    (prefix+u)  Claude Code: PgUp. Anything else: copy mode, half a
+#                     page up.
+#   down  (ctrl+])    vim: ctrl+] (tag jump). Claude Code: PgDn. Anything
+#                     else: nothing; copy mode pages down with ctrl+d.
+#
+# Usage: c-tuios-scroll-halfpage up|down
+
+set -euo pipefail
+
+# tmux.conf's $is_vim probe: a running vi, vim, view, nvim, vimdiff, …
+editor_pattern='^[^TXZ ]+ +(\S+/)?g?(view|n?vim?x?)(diff)?$'
+claude_pattern='^[^TXZ ]+ +(\S+/)?claude$'
+
+direction=${1:-}
+
+if [[ "$direction" != "up" && "$direction" != "down" ]]; then
+  echo "usage: c-tuios-scroll-halfpage up|down" >&2
+  exit 1
+fi
+
+session=${TUIOS_SESSION:?run it from a tuios command key}
+pane_id=${TUIOS_ACTIVE_PANE_ID:?run it from a tuios command key}
+
+# get-window drops the tty while a client is attached; list-windows keeps it.
+pane_tty=$(tuios list-windows -s "$session" --json \
+  | jq -r --arg id "$pane_id" '.windows[] | select(.window_id == $id) | .tty')
+foreground_processes=$(ps -o state= -o comm= -t "$pane_tty")
+
+if [[ "$direction" == "down" ]] && grep -iqE "$editor_pattern" <<<"$foreground_processes"; then
+  tuios send-keys -s "$session" -w "$pane_id" 'ctrl+]'
+  exit 0
+fi
+
+if grep -iqE "$claude_pattern" <<<"$foreground_processes"; then
+  [[ "$direction" == "up" ]] && claude_key=PageUp || claude_key=PageDown
+  tuios send-keys -s "$session" -w "$pane_id" "$claude_key"
+  exit 0
+fi
+
+if [[ "$direction" == "up" ]]; then
+  tuios send-keys -s "$session" "PREFIX [ ctrl+u"
+fi

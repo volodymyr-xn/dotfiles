@@ -1,0 +1,239 @@
+# tuios configuration — mirrors ~/dotfiles/tmux/tmux.conf where tuios has an
+# equivalent. tmux session -> tuios session, tmux window -> workspace, tmux
+# pane -> window (tuios calls a pane a window), tmux side-status -> the rail.
+# tmuxinator projects start with `c-tuios-project <name>`.
+
+[startup]
+daemon = true
+tiled = true
+
+# tmux has no window-management mode: every client starts typing into panes.
+start_in_terminal_mode = true
+
+[daemon]
+# tmux: setw -g aggressive-resize on — size to the latest active client.
+window_size = "latest"
+
+[appearance]
+# nvim runs catppuccin macchiato; the tmux THEME block pins the accents below.
+theme = "catppuccin_macchiato"
+
+# tmux: set -g history-limit 30000
+scrollback_lines = 30000
+
+# tmux: the status bar sits below the panes.
+dockbar_position = "bottom"
+dock_background = "#2f3042"
+
+# tmux: pane-border-lines heavy / pane-border-style fg=#67676f
+border_style = "thick"
+border_unfocused_color = "#67676f"
+
+# tmux: pane-active-border-style fg=#82d595. Only terminal mode takes the
+# green, so window mode keeps the theme colour and the mode stays visible.
+border_focused_color_terminal = "#82d595"
+
+# tmux: pane-border-format "" — no pane titles and no window buttons.
+window_title_position = "hidden"
+hide_window_buttons = true
+
+# tmux: bind MouseDown1Pane select-pane — one click focuses and types.
+click_to_type = "single"
+
+# tmux: window-status-format " #I:#W ". Long tmuxinator window names such as
+# frontend_build must not be cut.
+dock_workspace_tab_format = " {index}:{name}{zoom} "
+dock_workspace_label_max = 24
+
+# ctrl+h/j/k/l walk nvim splits first, then out to the neighbouring pane —
+# the is_vim probe of tmux.conf. Needs tuios-nvim-navigator in nvim.
+nvim_navigation = true
+
+# tmux: set -g mode-style fg=#2f3042,bg=green
+[appearance.selection]
+bg = "#82d595"
+fg = "#2f3042"
+
+# tmux: set -g side-status left / side-status-width 34, listing the Claude
+# panes of every session. Its bg=default matches the empty background here.
+[appearance.sidebar]
+position = "left"
+width = 34
+sections = "agents"
+
+# tmux: status-left " / #S / " then the window list. status-right held only
+# the zoom flag, which {zoom} in the tab format carries now.
+[dock]
+left = ["session", "workspaces"]
+center = []
+right = ["notifications", "copy-help", "mode"]
+
+[dock.session]
+format = "  / {session} / "
+fg = "#e1d39f"
+bold = true
+
+# tmux: window-status-style / window-status-current-style
+[dock.tabs]
+style = "flat"
+separator = ""
+active_fg = "#2f3042"
+active_bg = "#82d595"
+active_bold = false
+inactive_fg = "#f0f0f7"
+inactive_bg = "#464962"
+zoom_marker = " [zoomed]"
+
+[keybindings]
+# tmux 3.8's keys after the leader. The tables below layer this config's own
+# tmux.conf changes on top of the preset.
+preset = "tmux"
+
+# tmux: unbind C-b; set -g prefix C-a. The leader pressed twice sends it to
+# the pane, as `bind C-a send-prefix` did. Ghostty sends ctrl+1..9 as ctrl+a
+# then the digit, which the preset's prefix 1..9 turns into workspace 1..9.
+leader_key = "ctrl+a"
+
+# tmux binds neither: ctrl+p is shell history and vim completion, alt+space
+# is free. The palette stays on prefix+: and prefix+P.
+[keybindings.global]
+command_palette = []
+launcher = []
+
+[keybindings.terminal_mode]
+# tmux: bind -n C-h/j/k/l select-pane, passed through to vim — see
+# nvim_navigation above. ctrl+\ (tmux: select-pane -l) stays with nvim, where
+# it toggles Neo-tree; last pane is prefix+; instead.
+terminal_focus_left = ["ctrl+h"]
+terminal_focus_down = ["ctrl+j"]
+terminal_focus_up = ["ctrl+k"]
+terminal_focus_right = ["ctrl+l"]
+
+# tmux: bind -n C-Up / C-Down switch-client -n / -p
+next_session = ["ctrl+up"]
+prev_session = ["ctrl+down"]
+
+# tmux: bind -n C-s choose-tree -ZsN (the session chooser)
+prefix_session_switcher = ["ctrl+s"]
+
+# tmux: bind -n M-0 next-window. M-1..9 is tuios's default opt+1..9.
+next_workspace = ["alt+0"]
+
+# tmux: bind -n S-arrows resize-pane. tuios steps by 5 cells, tmux by 2 and 1.
+resize_pane_left_5 = ["shift+left"]
+resize_pane_right_5 = ["shift+right"]
+resize_pane_up_5 = ["shift+up"]
+resize_pane_down_5 = ["shift+down"]
+
+# shift+up/down scrolled the history by default; the resize keys took them.
+terminal_scroll_up = []
+terminal_scroll_down = []
+
+# tmux: bind -n End kill-pane
+close_window = ["end"]
+
+# tmux: bind -n C-0 / C-- previous / next Claude pane. Ghostty sends both
+# chords as CSI u (see ~/.config/ghostty/config).
+prev_agent = ["ctrl+0"]
+next_agent = ["ctrl+-"]
+
+# tmux binds neither: alt+n and alt+p belong to the shell and nvim.
+terminal_next_window = []
+terminal_prev_window = []
+
+[keybindings.prefix_mode]
+# tmux: bind v / k split-window -h, bind b / j split-window -v, on top of the
+# preset's % and ".
+prefix_split_vertical = ["%", "v", "k"]
+prefix_split_horizontal = ["\"", "b", "j"]
+
+# tmux: bind i / m — the fzf session picker, replaced by tuios's own.
+prefix_session_switcher = ["s", "i", "m"]
+
+# tmux: bind n — the fzf pane picker across every session.
+choose_tree = ["n", "f", "/"]
+
+# tmux: bind l break-pane. tuios cannot prompt for the name, so the workspace
+# stays unnamed until prefix+, renames it.
+break_pane = ["l", "!"]
+
+# tmux: bind G new-pane — a floating shell above the layout.
+toggle_scratch = ["G", "g"]
+
+# tmux: bind Space — swap side-by-side panes or lay stacked ones side by
+# side. tuios has no orientation test, so this flips the split direction.
+rotate_split = ["space"]
+
+# The preset adds alt+arrows here, which tuios flags as a config problem on
+# macOS on every start; ctrl+ and shift+ arrows stay.
+resize_pane_left_5 = ["ctrl+left", "shift+left"]
+resize_pane_right_5 = ["ctrl+right", "shift+right"]
+resize_pane_up_5 = ["ctrl+up", "shift+up"]
+resize_pane_down_5 = ["ctrl+down", "shift+down"]
+
+# tmux: bind t — show or hide the side status.
+prefix_toggle_sidebar = ["t"]
+
+# tmux: bind 0 — move the keyboard into the side status (claude-sidebar mode).
+focus_sidebar = ["0"]
+
+# Frees u for the scroll-up command key below; a command key never takes a
+# key from a tuios action. The Copies panel only matters across machines.
+prefix_transfers = []
+
+# tmux bound no key that ends a session, and X sits one shift away from x
+# (close pane). `tuios kill-session` and the palette still do it.
+prefix_close_session = []
+
+# tmux: bind Y — copy the pane's cwd to the system clipboard.
+[[keybindings.command]]
+key = "prefix+Y"
+type = "shell"
+command = 'printf %s "$TUIOS_ACTIVE_PANE_CWD" | c-clipboard-copy'
+description = "Copy pane cwd to clipboard"
+
+# tmux: bind h — a live `hunk diff --watch` in a split. tmux toggled it;
+# here prefix+x or End closes it.
+[[keybindings.command]]
+key = "prefix+h"
+type = "pane"
+command = "hunk diff --watch"
+description = "Hunk diff of the pane's directory"
+
+# tmux: bind -n C-[ — half-page scroll up. ctrl+[ is the Esc byte, so it moves
+# to prefix+u, the key the herdr port used.
+[[keybindings.command]]
+key = "prefix+u"
+type = "shell"
+command = "c-tuios-scroll-halfpage up"
+description = "Scroll half a page up"
+
+# tmux: bind -n C-] — passed through to vim and to Claude Code.
+[[keybindings.command]]
+key = "ctrl+]"
+type = "shell"
+command = "c-tuios-scroll-halfpage down"
+description = "Scroll half a page down"
+
+# tmux: copy-mode-vi y / m copy-pipe — copy, clear the selection and stay in
+# copy mode at the same scroll position. `cat` hands the selection back, so
+# tuios puts it on the clipboard itself.
+[[keybindings.copy_pipe]]
+key = "y"
+command = "cat"
+cancel = false
+description = "copy"
+
+[[keybindings.copy_pipe]]
+key = "m"
+command = "cat"
+cancel = false
+description = "copy"
+
+# tmux: copy-mode-vi Y copy-pipe-and-cancel "tmux paste-buffer -p" — type
+# the selection at the pane's prompt and leave copy mode.
+[[keybindings.copy_pipe]]
+key = "Y"
+command = 'text=$(cat); printf %s "$text"; tuios send-text -s "$TUIOS_SESSION" -w "$TUIOS_ACTIVE_PANE_ID" -- "$text"'
+cancel = true
+description = "paste selection"
