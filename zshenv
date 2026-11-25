@@ -4,3 +4,6 @@
 typeset -U path PATH
 
 . "$HOME/.cargo/env"
+
+# Unity CLI
+if [ -f "/Users/tech/.unity/env" ]; then . "/Users/tech/.unity/env"; fi

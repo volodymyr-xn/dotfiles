@@ -1,0 +1,381 @@
+#!/usr/bin/env bash
+
+# Print a YouTube video's plain-text transcript to stdout. Uses existing
+# subtitles when available, otherwise transcribes the audio with Whisper.
+# Usage: c-youtube-transcribe [options] URL
+
+set -euo pipefail
+
+SCRIPT_NAME="c-youtube-transcribe"
+MISE_WHISPER_BIN="$HOME/.local/share/mise/installs/python/3.12/bin/whisper"
+
+print_usage() {
+  cat <<EOF
+Usage: $SCRIPT_NAME [options] URL
+
+Print a YouTube video's plain-text transcript to stdout (logs go to stderr).
+Uses existing subtitles when available, otherwise downloads the audio and
+transcribes it locally with Whisper.
+
+Options:
+  -l, --lang LANG          Transcript language (default: en)
+  -m, --model MODEL        Whisper model (default: small.en for en,
+                           small otherwise)
+  -o, --output FILE        Write the transcript to FILE instead of stdout
+      --timestamps         Prefix each line with [mm:ss]
+      --force-whisper      Skip subtitles and always transcribe the audio
+      --whisper-bin PATH   Whisper executable (default: whisper on PATH,
+                           then $MISE_WHISPER_BIN)
+  -h, --help               Show this help
+EOF
+}
+
+log() {
+  printf '%s: %s\n' "$SCRIPT_NAME" "$*" >&2
+}
+
+fail() {
+  log "error: $1"
+  exit "${2:-1}"
+}
+
+fail_usage() {
+  log "error: $1"
+  echo "Run '$SCRIPT_NAME --help' for usage." >&2
+  exit 64
+}
+
+require_option_value() {
+  if [[ $# -lt 2 || -z $2 ]]; then
+    fail_usage "$1 requires a value"
+  fi
+}
+
+lang="en"
+model=""
+output_file=""
+whisper_bin=""
+with_timestamps=""
+force_whisper=""
+positional_args=()
+
+while [[ $# -gt 0 ]]; do
+  if [[ $1 == --*=* ]]; then
+    set -- "${1%%=*}" "${1#*=}" "${@:2}"
+  fi
+
+  case "$1" in
+    -l|--lang)
+      require_option_value "$@"
+      lang="$2"
+      shift 2
+      ;;
+    -m|--model)
+      require_option_value "$@"
+      model="$2"
+      shift 2
+      ;;
+    -o|--output)
+      require_option_value "$@"
+      output_file="$2"
+      shift 2
+      ;;
+    --whisper-bin)
+      require_option_value "$@"
+      whisper_bin="$2"
+      shift 2
+      ;;
+    --timestamps)
+      with_timestamps=1
+      shift
+      ;;
+    --force-whisper)
+      force_whisper=1
+      shift
+      ;;
+    -h|--help)
+      print_usage
+      exit 0
+      ;;
+    --)
+      shift
+      positional_args+=("$@")
+      break
+      ;;
+    -*)
+      fail_usage "unknown option: $1"
+      ;;
+    *)
+      positional_args+=("$1")
+      shift
+      ;;
+  esac
+done
+
+if [[ ${#positional_args[@]} -ne 1 ]]; then
+  fail_usage "expected exactly one YouTube URL"
+fi
+
+video_url="${positional_args[0]}"
+
+if [[ -z $model ]]; then
+  if [[ $lang == en ]]; then
+    model="small.en"
+  else
+    model="small"
+  fi
+fi
+
+if [[ -d /opt/homebrew/bin ]]; then
+  PATH="$PATH:/opt/homebrew/bin"
+fi
+
+for required_tool in yt-dlp ffmpeg; do
+  if ! command -v "$required_tool" >/dev/null 2>&1; then
+    fail "$required_tool not found (install it, e.g. 'brew install $required_tool')" 69
+  fi
+done
+
+if [[ -n $whisper_bin ]]; then
+  if [[ ! -x $whisper_bin ]]; then
+    fail "--whisper-bin is not an executable file: $whisper_bin" 69
+  fi
+elif command -v whisper >/dev/null 2>&1; then
+  whisper_bin="$(command -v whisper)"
+elif [[ -x $MISE_WHISPER_BIN ]]; then
+  whisper_bin="$MISE_WHISPER_BIN"
+fi
+
+if [[ -n $force_whisper && -z $whisper_bin ]]; then
+  fail "whisper not found (pip install openai-whisper, or pass --whisper-bin)" 69
+fi
+
+workdir="$(mktemp -d "${TMPDIR:-/tmp}/$SCRIPT_NAME.XXXXXX")"
+
+cleanup() {
+  rm -r "$workdir"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+metadata_file="$workdir/metadata.txt"
+segments_file="$workdir/segments.tsv"
+transcript_file="$workdir/transcript.txt"
+metadata_shown=""
+
+yt_dlp_common_args=(
+  --no-update
+  --no-playlist
+  --no-simulate
+  --paths "$workdir"
+  --print "Title: %(title)s"
+  --print "Channel: %(channel,uploader|unknown)s"
+  --print "Duration: %(duration_string|unknown)s"
+)
+
+show_metadata_header() {
+  if [[ -z $metadata_shown && -s $metadata_file ]]; then
+    cat "$metadata_file" >&2
+    metadata_shown=1
+  fi
+}
+
+show_yt_dlp_errors() {
+  grep -E '^(ERROR|WARNING):' "$1" >&2 || tail -n 5 "$1" >&2
+}
+
+find_subtitle_file() {
+  local candidate
+
+  for candidate in "$workdir/subs.$lang.vtt" "$workdir/subs.$lang-orig.vtt"; do
+    if [[ -s $candidate ]]; then
+      echo "$candidate"
+      return
+    fi
+  done
+
+  find "$workdir" -maxdepth 1 -name 'subs.*.vtt' -size +0 | sort | head -n 1
+}
+
+# Emits "seconds<TAB>text" per caption line, dropping the rolling duplicates
+# of YouTube auto-captions.
+vtt_to_segments() {
+  LC_ALL=C awk '
+    function to_seconds(timestamp,    parts, part_count) {
+      part_count = split(timestamp, parts, ":")
+
+      if (part_count == 3) {
+        return parts[1] * 3600 + parts[2] * 60 + parts[3]
+      }
+
+      return parts[1] * 60 + parts[2]
+    }
+
+    { sub(/\r$/, "") }
+
+    /-->/ {
+      in_cue = 1
+      cue_start = to_seconds($1)
+      next
+    }
+
+    $0 == "" {
+      in_cue = 0
+      next
+    }
+
+    !in_cue { next }
+
+    {
+      caption_line = $0
+      gsub(/<[^>]*>/, "", caption_line)
+      gsub(/&nbsp;/, " ", caption_line)
+      gsub(/&lt;/, "<", caption_line)
+      gsub(/&gt;/, ">", caption_line)
+      gsub(/&quot;/, "\"", caption_line)
+      gsub(/&#39;/, "\047", caption_line)
+      gsub(/&amp;/, "\\&", caption_line)
+      gsub(/[ \t]+/, " ", caption_line)
+      sub(/^ /, "", caption_line)
+      sub(/ $/, "", caption_line)
+
+      if (caption_line == "" || caption_line == last_caption_line) {
+        next
+      }
+
+      last_caption_line = caption_line
+      printf "%d\t%s\n", cue_start, caption_line
+    }
+  ' "$1"
+}
+
+whisper_tsv_to_segments() {
+  awk -F '\t' 'NR > 1 && $3 != "" { printf "%d\t%s\n", $1 / 1000, $3 }' "$1"
+}
+
+print_plain_text() {
+  cut -f 2- "$1"
+}
+
+print_timestamped_text() {
+  awk -F '\t' '{
+    total_seconds = $1 + 0
+    hours = int(total_seconds / 3600)
+    minutes = int((total_seconds % 3600) / 60)
+    seconds = total_seconds % 60
+    caption_text = substr($0, index($0, "\t") + 1)
+
+    if (hours > 0) {
+      printf "[%d:%02d:%02d] %s\n", hours, minutes, seconds, caption_text
+    } else {
+      printf "[%02d:%02d] %s\n", minutes, seconds, caption_text
+    }
+  }' "$1"
+}
+
+fetch_subtitle_segments() {
+  local subtitles_log="$workdir/subtitles.log"
+  local subtitle_file
+  local yt_dlp_status=0
+
+  log "fetching $lang subtitles"
+  yt-dlp "${yt_dlp_common_args[@]}" \
+    --skip-download \
+    --write-subs \
+    --write-auto-subs \
+    --sub-langs "$lang.*,$lang" \
+    --sub-format vtt \
+    --output 'subs.%(ext)s' \
+    "$video_url" >"$metadata_file" 2>"$subtitles_log" || yt_dlp_status=$?
+
+  show_metadata_header
+
+  if [[ ! -s $metadata_file ]]; then
+    show_yt_dlp_errors "$subtitles_log"
+    fail "could not fetch video info (yt-dlp exit $yt_dlp_status)"
+  fi
+
+  subtitle_file="$(find_subtitle_file)"
+
+  if [[ -n $subtitle_file ]]; then
+    vtt_to_segments "$subtitle_file" >"$segments_file"
+  fi
+
+  if [[ -s $segments_file ]]; then
+    log "using subtitles: $(basename "$subtitle_file")"
+    return 0
+  fi
+
+  if grep -q 'HTTP Error 429' "$subtitles_log"; then
+    log "subtitles rate-limited by YouTube (HTTP 429), falling back to Whisper"
+  elif [[ $yt_dlp_status -ne 0 ]]; then
+    show_yt_dlp_errors "$subtitles_log"
+    log "subtitle download failed, falling back to Whisper"
+  else
+    log "no $lang subtitles available, falling back to Whisper"
+  fi
+
+  return 1
+}
+
+transcribe_audio_segments() {
+  local audio_file="$workdir/audio.mp3"
+
+  if [[ -z $whisper_bin ]]; then
+    fail "whisper not found (pip install openai-whisper, or pass --whisper-bin)" 69
+  fi
+
+  log "downloading audio"
+
+  if ! yt-dlp "${yt_dlp_common_args[@]}" \
+    --progress \
+    --format bestaudio \
+    --extract-audio \
+    --audio-format mp3 \
+    --output 'audio.%(ext)s' \
+    "$video_url" >"$metadata_file"; then
+    fail "audio download failed"
+  fi
+
+  show_metadata_header
+
+  if [[ ! -s $audio_file ]]; then
+    fail "audio download produced no file"
+  fi
+
+  log "transcribing with Whisper ($model), this can take a few minutes"
+
+  if ! "$whisper_bin" "$audio_file" \
+    --model "$model" \
+    --language "${lang%%-*}" \
+    --output_format tsv \
+    --output_dir "$workdir" \
+    --fp16 False \
+    --verbose False >&2; then
+    fail "whisper transcription failed"
+  fi
+
+  whisper_tsv_to_segments "$workdir/audio.tsv" >"$segments_file"
+}
+
+if [[ -n $force_whisper ]] || ! fetch_subtitle_segments; then
+  transcribe_audio_segments
+fi
+
+if [[ ! -s $segments_file ]]; then
+  fail "transcript is empty"
+fi
+
+if [[ -n $with_timestamps ]]; then
+  print_timestamped_text "$segments_file" >"$transcript_file"
+else
+  print_plain_text "$segments_file" >"$transcript_file"
+fi
+
+if [[ -n $output_file ]]; then
+  cat "$transcript_file" >"$output_file"
+  log "transcript written to $output_file"
+else
+  cat "$transcript_file"
+fi

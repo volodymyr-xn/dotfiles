@@ -43,7 +43,7 @@ end
 -- mouse_side_buttons starts its eventtap, and system_stats installs its own
 -- menubar item and refresh timer at require time.
 require("caffeine")
-require("mouse_side_buttons")
+-- require("mouse_side_buttons")
 
 -- Same reason, no user-facing control at all: requiring it starts the timer
 -- that watches how much macOS RAM the Colima VM is holding. Nothing else

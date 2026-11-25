@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+
+# Interactive area screenshot saved into a folder inside ArtSpace, which the
+# Google Drive desktop app syncs, so the iPad can paste it into Clip Studio
+# Paint. Bound to F8 in hammerspoon/keys.lua.
+#
+# Needs Screen Recording permission for the launching app (Hammerspoon, or the
+# terminal); without it the capture only contains the wallpaper and the menu
+# bar.
+
+set -euo pipefail
+
+# Must stay inside ArtSpace, the folder the Google Drive app syncs.
+share_dir="$HOME/Meta/ArtSpace/IpadQuickShare"
+
+# Sortable name, so the iPad Shortcut picks the newest file by name instead
+# of trusting Drive's creation dates.
+screenshot_path="$share_dir/$(date +%Y-%m-%d_%H-%M-%S).png"
+
+mkdir -p "$share_dir"
+
+# Esc cancels the selection and writes no file.
+screencapture -i -x "$screenshot_path"

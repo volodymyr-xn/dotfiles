@@ -1,0 +1,218 @@
+#!/usr/bin/env bash
+
+# Snapshot the network state while "Wi-Fi is up but the internet is down",
+# before a reboot wipes the evidence. Records the Wi-Fi link, VPN tunnels,
+# routes, DNS and LuLu, probes each layer, and prints a verdict on which
+# one is broken. The report is also saved to ~/Library/Logs/c-net-snapshot/.
+
+set -uo pipefail
+
+PROBE_IP="1.1.1.1"
+PROBE_URL="https://1.1.1.1/cdn-cgi/trace"
+PROBE_HOSTNAME="apple.com"
+TIMEOUT_SECONDS=5
+REPORT_DIR="$HOME/Library/Logs/c-net-snapshot"
+MULLVAD_CLI="/Applications/Mullvad VPN.app/Contents/Resources/mullvad"
+
+wifi_device=""
+router=""
+default_interface=""
+first_hop=""
+router_arp_ok="no"
+router_ping_ok="no"
+probe_ip_ok="no"
+https_ok="no"
+dns_ok="no"
+
+# Print a section title followed by the output of the given command
+run_section() {
+  local title="$1"
+  shift
+
+  printf '\n== %s\n' "$title"
+  "$@" 2>&1
+}
+
+# Print the BSD device name of the Wi-Fi hardware port (usually en0)
+wifi_device_name() {
+  networksetup -listallhardwareports \
+    | awk '/Hardware Port: Wi-Fi/ { getline; print $2 }'
+}
+
+# Print the router address reachable through the given interface
+interface_gateway() {
+  route -n get -ifscope "$1" default 2>/dev/null \
+    | awk '/gateway:/ { print $2 }'
+}
+
+# Print the interface the kernel uses to reach the given IP
+route_interface_for() {
+  route -n get "$1" 2>/dev/null | awk '/interface:/ { print $2 }'
+}
+
+# Print the host answering a TTL=1 probe: the first hop traffic takes
+first_hop_for() {
+  ping -c1 -m1 -t"$TIMEOUT_SECONDS" "$1" 2>/dev/null \
+    | awk '/Time to live exceeded/ { sub(":", "", $4); print $4; exit }'
+}
+
+# Print each tunnel interface that holds an IPv4 address
+tunnel_addresses() {
+  ifconfig | awk '
+    /^[a-z]/ { name = ($1 ~ /^utun/) ? $1 : "" }
+    /inet / && name != "" { print name, $2 }
+  '
+}
+
+# Print the unique DNS servers configured across all resolvers
+dns_nameservers() {
+  scutil --dns | awk '/nameserver\[/ { print $3 }' | sort -u
+}
+
+# Print the head of the IPv4 routing table
+top_routes() {
+  netstat -rn -f inet | head -20
+}
+
+# Print the exit IP and location Cloudflare sees for this Mac
+https_exit_info() {
+  curl -m "$TIMEOUT_SECONDS" -sS "$PROBE_URL" | grep -E '^(ip|loc|colo)='
+}
+
+# Print "yes" when the command succeeds, "no" otherwise
+yes_if() {
+  if "$@" >/dev/null 2>&1; then
+    echo "yes"
+  else
+    echo "no"
+  fi
+}
+
+# Succeed when the ARP cache holds a resolved MAC for the router
+router_in_arp_cache() {
+  arp -n "$router" | grep -q ' at [0-9a-f]'
+}
+
+# Succeed when the system resolver returns an IPv4 address
+hostname_resolves() {
+  dig +time=2 +tries=1 +short "$PROBE_HOSTNAME" \
+    | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'
+}
+
+# Print the raw state of every layer, from the Wi-Fi link up to DNS
+print_state() {
+  run_section "Uptime" uptime
+  run_section "Wi-Fi ($wifi_device)" networksetup -getinfo Wi-Fi
+  run_section "Router ARP entry" arp -n "$router"
+  run_section "VPN services" scutil --nc list
+  run_section "Tunnel interfaces" tunnel_addresses
+  run_section "Network extensions" systemextensionsctl list
+
+  if [[ -x "$MULLVAD_CLI" ]]; then
+    run_section "Mullvad" "$MULLVAD_CLI" status
+  fi
+
+  run_section "LuLu app" pgrep -lx LuLu
+  run_section "Route to $PROBE_IP" route -n get "$PROBE_IP"
+  run_section "IPv4 routes" top_routes
+  run_section "DNS servers" dns_nameservers
+  run_section "HTTPS exit" https_exit_info
+}
+
+# Probe each layer and store the results for the verdict
+run_probes() {
+  default_interface=$(route_interface_for "$PROBE_IP")
+  first_hop=$(first_hop_for "$PROBE_IP")
+  router_arp_ok=$(yes_if router_in_arp_cache)
+  router_ping_ok=$(yes_if ping -c3 -t"$TIMEOUT_SECONDS" "$router")
+  probe_ip_ok=$(yes_if ping -c3 -t"$TIMEOUT_SECONDS" "$PROBE_IP")
+  https_ok=$(yes_if curl -m "$TIMEOUT_SECONDS" -sS -o /dev/null "$PROBE_URL")
+  dns_ok=$(yes_if hostname_resolves)
+
+  printf '\n== Probes\n'
+  printf 'traffic interface: %s\n' "${default_interface:-none}"
+  printf 'first hop: %s\n' "${first_hop:-no answer}"
+  printf 'router %s in ARP cache: %s\n' "$router" "$router_arp_ok"
+  printf 'router %s answers ping: %s\n' "$router" "$router_ping_ok"
+  printf '%s answers ping: %s\n' "$PROBE_IP" "$probe_ip_ok"
+  printf 'HTTPS to %s works: %s\n' "$PROBE_IP" "$https_ok"
+  printf 'DNS resolves %s: %s\n' "$PROBE_HOSTNAME" "$dns_ok"
+
+  if [[ "$default_interface" == utun* ]]; then
+    echo "note: a full-tunnel VPN also captures LAN traffic, so the router"
+    echo "      ping fails even when healthy; trust the ARP entry instead"
+  fi
+}
+
+# Print which layer is broken, based on the probe results
+print_verdict() {
+  printf '\n== Verdict\n'
+
+  if [[ "$https_ok" == "yes" && "$dns_ok" == "yes" ]]; then
+    echo "The internet works right now. Run this again while it is broken."
+  elif [[ "$https_ok" == "yes" ]]; then
+    echo "IP traffic works but DNS fails: the DNS servers above are broken."
+    echo "Disconnect the VPN that set them, or toggle Wi-Fi off and on."
+  elif [[ -z "$default_interface" ]]; then
+    echo "No route to the internet: no interface carries traffic."
+    echo "Toggle Wi-Fi off and on, or reconnect the VPN."
+  elif [[ "$default_interface" == utun* ]]; then
+    print_tunnel_verdict
+  else
+    print_wifi_verdict
+  fi
+}
+
+# Verdict when ICMP gets through but TCP connections do not
+print_filter_verdict() {
+  echo "Ping works but HTTPS does not: a socket filter is dropping"
+  echo "connections. Suspect LuLu: disable it from its menu bar icon."
+}
+
+# Verdict when traffic goes into a VPN tunnel
+print_tunnel_verdict() {
+  if [[ "$probe_ip_ok" == "yes" ]]; then
+    print_filter_verdict
+  elif [[ -z "$first_hop" ]]; then
+    echo "The VPN tunnel ($default_interface) is dead: its server does not"
+    echo "answer. Disconnect the VPN and turn off its on-demand option."
+    echo "If the internet comes back, the VPN is the culprit."
+  else
+    echo "The VPN server ($first_hop) answers but nothing beyond it does."
+    echo "Switch to another VPN server, or disconnect the VPN."
+  fi
+}
+
+# Verdict when traffic goes straight out through Wi-Fi
+print_wifi_verdict() {
+  if [[ "$router_ping_ok" == "no" && "$router_arp_ok" == "no" ]]; then
+    echo "The router does not answer over Wi-Fi: link or LAN problem."
+    echo "Toggle Wi-Fi off and on."
+  elif [[ "$probe_ip_ok" == "no" ]]; then
+    echo "The router answers but the internet does not, while other devices"
+    echo "work: something on this Mac blocks traffic. Suspect a VPN firewall"
+    echo "left behind (check the Mullvad section above) or LuLu."
+  else
+    print_filter_verdict
+  fi
+}
+
+# Print the full report: raw state, probe results, verdict
+main() {
+  wifi_device=$(wifi_device_name)
+  router=$(interface_gateway "${wifi_device:-en0}")
+  router=${router:-none}
+
+  printf 'Network snapshot %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+
+  print_state
+  run_probes
+  print_verdict
+}
+
+mkdir -p "$REPORT_DIR"
+report_file="$REPORT_DIR/$(date +%Y-%m-%d_%H-%M-%S).txt"
+
+main 2>&1 | tee "$report_file"
+
+printf '\nSaved to %s\n' "$report_file"

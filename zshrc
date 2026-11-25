@@ -161,3 +161,6 @@ esac
 # autoload -Uz add-zsh-hook
 # _restore_cursor() { printf '\e[?25h' }
 # add-zsh-hook precmd _restore_cursor
+
+# Unity CLI
+if [ -f "/Users/tech/.unity/env" ]; then . "/Users/tech/.unity/env"; fi

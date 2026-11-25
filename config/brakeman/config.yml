@@ -1,0 +1,14 @@
+# Linked to ~/.brakeman, the only global location Brakeman reads. It is used
+# only when the app has no config/brakeman.yml of its own; the two are never
+# merged. Skipped directories need a trailing slash, a leading one anchors
+# them to the app root, and globs are not supported.
+---
+:skip_files:
+- /C_ADVANCE/
+- /C_DOCS/
+- /C_HTML/
+- /C_META/
+- /C_PLANS/
+- /C_RESEARCH/
+- /C_TEMP/
+- /C_TODO/

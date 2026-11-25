@@ -46,3 +46,5 @@ c_commands/
 .nvim-asset-watcher-commands
 .nvim.lua
 .worktrees/
+
+**/.claude/settings.local.json

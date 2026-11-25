@@ -1,4 +1,5 @@
 AllCops:
+  NewCops: disable
   Exclude:
     - 'bin/*'
     - 'node_modules/**/*'
@@ -130,9 +131,6 @@ Lint/SuppressedException:
   Enabled: false
 
 Style/RedundantBegin:
-  Enabled: false
-
-Style/StringLiterals:
   Enabled: false
 
 Style/MutableConstant:

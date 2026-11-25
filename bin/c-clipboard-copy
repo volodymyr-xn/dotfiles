@@ -9,7 +9,9 @@
 set -eu
 
 if command -v pbcopy >/dev/null 2>&1; then
-  exec pbcopy
+  # pbcopy decodes stdin by the locale; without a UTF-8 one (GUI-launched
+  # apps, launchd, Hammerspoon) non-ASCII text lands as mojibake.
+  LC_ALL=en_US.UTF-8 exec pbcopy
 elif [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
   exec wl-copy
 elif command -v xclip >/dev/null 2>&1; then

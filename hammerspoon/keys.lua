@@ -9,15 +9,25 @@ local clickNotification = require("click_notification")
 local cycleAppWindows = require("cycle_app_windows")
 local dismissNotifications = require("dismiss_notifications").dismiss
 local mediaKeys = require("media_keys")
-local mouseSideButtons = require("mouse_side_buttons")
+-- local mouseSideButtons = require("mouse_side_buttons")
 local notifyReturn = require("notify_return")
 local swichMonitorFocus = require("swich_monitor_focus")
+
+-- Backgrounded with output detached: hs.execute reads the pipe until EOF,
+-- so a foreground capture would block Hammerspoon until the selection ends.
+local function captureIpadQuickImage()
+  hs.execute("c-capture-ipad-quick-image >/dev/null 2>&1 &", true)
+end
 
 -- External display brightness over DDC (built-in display when no external
 -- one is attached): F3 down, F4 up
 -- Mirrors the F10/F9 volume direction; held keys ramp.
 hs.hotkey.bind({}, "f3", brightness.down, nil, brightness.down)
 hs.hotkey.bind({}, "f4", brightness.up, nil, brightness.up)
+
+-- F8 → screenshot an area into ArtSpace/IpadQuickShare; the Google Drive
+-- app syncs it for Clip Studio Paint on the iPad
+hs.hotkey.bind({}, "f8", captureIpadQuickImage)
 
 -- Volume control: F10 up, F9 down
 -- For keychron mechanic low profile keyboard
@@ -56,7 +66,7 @@ end)
 hs.hotkey.bind({"cmd"}, "m", caffeine.toggle)
 
 -- Cmd+Shift+M → toggle mouse side-button mappings (off = pass through to games)
-hs.hotkey.bind({"cmd", "shift"}, "n", mouseSideButtons.toggle)
+-- hs.hotkey.bind({"cmd", "shift"}, "n", mouseSideButtons.toggle)
 
 -- Cmd+Alt+M → move the mouse to the next monitor and focus its front window
 hs.hotkey.bind({"cmd", "alt"}, "m", swichMonitorFocus.cycle)

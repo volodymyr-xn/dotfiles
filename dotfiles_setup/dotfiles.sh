@@ -119,6 +119,9 @@ fi
 
 symlink_to "$DOTFILES_DIR/hammerspoon" "$HOME/.hammerspoon"
 
+# Brakeman ignores XDG and only reads ~/.brakeman/config.yml.
+symlink_to "$DOTFILES_DIR/config/brakeman" "$HOME/.brakeman"
+
 # Docker writes its own state (contexts, buildx, cli-plugins, token seed) into
 # $DOCKER_CONFIG, so only config.json is symlinked and the directory stays real.
 mkdir -p "$HOME/.config/docker"
