@@ -21,6 +21,7 @@ conform.setup({
     typescriptreact = { "prettierd", "prettier", stop_after_first = true },
     json = { "prettierd", "prettier", stop_after_first = true },
     yaml = { "yamlfmt" },
+    templ = { "templ" },
   },
   formatters = {
     -- ERB via the projekt's Herb toolchain. `herb format -` reads stdin and

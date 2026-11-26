@@ -122,6 +122,15 @@ vim.lsp.config('sourcekit', {
   filetypes = { 'swift', 'objc', 'objcpp' }
 })
 
+-- `templ lsp` (from `go install github.com/a-h/templ/cmd/templ@latest`)
+-- proxies Go expressions to gopls, so gopls must be on PATH as well. Not
+-- managed by mason, to stay in lockstep with the projekt's templ version.
+vim.lsp.config('templ', {
+  on_attach = on_attach,
+  flags = lsp_flags,
+  capabilities = capabilities
+})
+
 -- lspconfig.emmet_language_server.setup({
 --   filetypes = { "eruby", "html" },
 --   -- Read more about this options in the [vscode docs](https://code.visualstudio.com/docs/editor/emmet#_emmet-configuration).
@@ -243,6 +252,7 @@ vim.lsp.enable("herb_ls")
 -- Disabled: lua-language-server's memory footprint is too high
 -- vim.lsp.enable("lua_ls")
 vim.lsp.enable("sourcekit")
+vim.lsp.enable("templ")
 
 
 ---------------------------------

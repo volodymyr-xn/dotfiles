@@ -1,1 +1,216 @@
-/Users/tech/dotfiles/config/rubocop/config.yml
+AllCops:
+  DisplayCopNames: true
+  NewCops: enable
+  Exclude:
+    - 'bin/*'
+    - 'node_modules/**/*'
+    - 'db/**/*'
+    - 'config/**/*'
+    - 'lib/**/*'
+    - 'util/**/*'
+    - 'spec/**/*'
+    - 'vendor/**/*'
+    - 'script/**/*'
+    - 'C_*/**/*'
+    - '.pryrc'
+    - 'Guardfile'
+    - !ruby/regexp /old_and_unused\.rb$/
+
+Style/EmptyLambdaParameter:
+  Enabled: true
+
+Style/CommentAnnotation:
+  Enabled: false
+
+Metrics/PerceivedComplexity:
+  Enabled: true
+  Max: 22
+  Exclude:
+    - 'app/queries/**/*'
+
+Metrics/MethodLength:
+  Enabled: true
+  Max: 100
+  Exclude:
+    - 'app/searches/**/*'
+
+Metrics/CyclomaticComplexity:
+  Enabled: true
+  Max: 15
+  Exclude:
+    - 'app/queries/**/*'
+
+Metrics/AbcSize:
+  Enabled: true
+  Max: 55
+  Exclude:
+    - 'app/queries/**/*'
+
+Metrics/ParameterLists:
+  Enabled: true
+  Max: 12
+
+Metrics/ClassLength:
+  Max: 500
+  Exclude:
+    - 'app/models/**/*'
+
+Layout/LineLength:
+  Max: 100
+  AllowedPatterns: ['(\A|\s)#']
+
+# Multi-line assignment: the value (incl. a method-chain receiver) goes on its
+# own line below `=`, never on the same line as `=`. send/csend extend the
+# stock SupportedTypes to cover method chains; MultilineMethodCallIndentation
+# then indents the chain under the receiver.
+Layout/MultilineAssignmentLayout:
+  Enabled: true
+  EnforcedStyle: new_line
+  SupportedTypes: [send, csend, block, case, class, if, kwbegin, module]
+
+Layout/MultilineMethodCallIndentation:
+  Enabled: true
+  EnforcedStyle: 'indented_relative_to_receiver'
+
+Style/Lambda:
+  Enabled: true
+  EnforcedStyle: 'literal'
+
+Layout/SpaceInLambdaLiteral:
+  Enabled: true
+  EnforcedStyle: 'require_space'
+
+Bundler/GemVersion:
+  Enabled: true
+
+# Add a comment describing each gem in Gemfile
+Bundler/GemComment:
+  Enabled: true
+
+#============= Disabled rules ============================================
+
+Style/FrozenStringLiteralComment:
+  Enabled: false
+
+Style/Documentation:
+  Enabled: false
+
+Lint/MissingSuper:
+  Enabled: false
+
+Style/IfUnlessModifier:
+  Enabled: false
+
+Style/ClassAndModuleChildren:
+  Enabled: false
+
+Style/Next:
+  Enabled: false
+
+Style/BlockDelimiters:
+  Enabled: false
+
+Style/WordArray:
+  Enabled: false
+
+Layout/EmptyLinesAroundExceptionHandlingKeywords:
+  Enabled: false
+
+Metrics/BlockLength:
+  Enabled: false
+
+Style/RegexpLiteral:
+  Enabled: false
+
+Style/SymbolArray:
+  Enabled: false
+
+Style/GuardClause:
+  Enabled: false
+
+Style/RedundantArgument:
+  Enabled: false
+
+Style/StringLiterals:
+  Enabled: false
+
+Style/NumberedParameters:
+  Enabled: false
+
+Naming/VariableNumber:
+  Enabled: false
+
+Bundler/OrderedGems:
+  Enabled: false
+
+Layout/FirstHashElementIndentation:
+  Enabled: false
+
+Style/QuotedSymbols:
+  Enabled: false
+
+Naming/AccessorMethodName:
+  Enabled: false
+
+Style/LambdaCall:
+  Enabled: false
+
+Style/RedundantSelf:
+  Enabled: false
+
+Style/SafeNavigation:
+  Enabled: false
+
+Layout/HashAlignment:
+  Enabled: false
+
+Naming/PredicatePrefix:
+  Enabled: false
+
+Style/AndOr:
+  Enabled: false
+
+Lint/AmbiguousOperator:
+  Enabled: false
+
+Style/NegatedIf:
+  Enabled: false
+
+Lint/UnusedBlockArgument:
+  Enabled: false
+
+Lint/SuppressedException:
+  Enabled: false
+
+Style/RedundantBegin:
+  Enabled: false
+
+Style/MutableConstant:
+  Enabled: false
+
+Style/Alias:
+  Enabled: false
+
+Layout/SpaceAroundOperators:
+  Enabled: false
+
+Naming/MemoizedInstanceVariableName:
+  Enabled: false
+
+Style/FormatString:
+  Enabled: false
+
+Style/IfInsideElse:
+  Enabled: false
+
+Style/MultilineMemoization:
+  Enabled: false
+
+Style/RescueModifier:
+  Enabled: false
+
+Layout/TrailingEmptyLines:
+  Enabled: false
+
+Layout/EmptyLinesAroundClassBody:
+  Enabled: false

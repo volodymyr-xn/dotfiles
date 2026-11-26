@@ -81,8 +81,8 @@ keybind = cmd+d=unbind
 # Disable new tab shortcut so cmd+t can be used by the shell/app inside Ghostty
 keybind = cmd+t=unbind
 
-# Disable new window shortcut so cmd+n can be used by the shell/app inside Ghostty
-keybind = cmd+n=unbind
+# Cmd+N opens the tmux AI agent pane picker: sends tmux prefix (Ctrl+A) + p
+keybind = cmd+n=text:\x01p
 
 # Pass cmd+k to Hammerspoon for app/Space/tmux navigation (restoreFull)
 keybind = cmd+k=unbind

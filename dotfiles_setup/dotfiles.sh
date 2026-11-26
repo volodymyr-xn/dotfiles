@@ -63,7 +63,7 @@ dirs_to_symlink_to_xdg_config="\
   nvim vim tmux ghostty"
 
 config_dirs_to_symlink_to_xdg_config="\
- fish bundle nvim vim tmux rubocop pry htop mise kitty"
+ fish bundle nvim vim tmux pry htop mise kitty"
 
 # dirs_to_symlink_to_xdg_config_linux_only="\
 #   pipewire wireplumber kitty rofi"
@@ -144,7 +144,12 @@ mkdir -p "$tuios_config_dir"
 symlink_to "$DOTFILES_DIR/tuios/config.toml" "$tuios_config_dir/config.toml"
 
 ln -nsf "../nvim/snippets" "$DOTFILES_DIR/vim/snippets"
-ln -nsf "$DOTFILES_DIR/config/rubocop/config.yml" "$DOTFILES_DIR/.rubocop.yml"
+
+# The repo-root .rubocop.yml is the source; XDG config.yml links to it.
+# Older setups linked the whole XDG rubocop directory into the repo.
+[[ -L "$HOME/.config/rubocop" ]] && rm "$HOME/.config/rubocop"
+mkdir -p "$HOME/.config/rubocop"
+symlink_to "$DOTFILES_DIR/.rubocop.yml" "$HOME/.config/rubocop/config.yml"
 
 installation_log "-> Linking $HOME/gitignore_global to $HOME/.gitignore"
 ln -nsf "$HOME/.gitignore_global" "$HOME/.gitignore"

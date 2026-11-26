@@ -56,7 +56,11 @@ require("nvim-treesitter.configs").setup({
     -- Vue SFC: `vue` parses the outer <template>/<script>/<style> blocks,
     -- `css`/`scss` power the injected <style> block highlighting (<script>
     -- injects the already-installed javascript/typescript).
-    "vue"
+    "vue",
+    -- Go templ components (`*.templ`); inherits the go queries and injects
+    -- javascript for <script> and css for <style>.
+    "templ",
+    "css"
   },
   ignore_install = { "lua", "json" },
 
